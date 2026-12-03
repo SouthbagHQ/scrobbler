@@ -184,7 +184,7 @@ Authorization: Token &lt;your token&gt;</pre>
     <div class="panel">
       <h2>Your account with the bank</h2>
       <p>Fees are collected per track from <a href="https://banking.southbag.cc">Southbag Online Banking</a>.
-      The ledger there is the authoritative record. Fees are final. Kevin hates refunds.</p>
+      The ledger there is the authoritative record. Fees are final. Refunds are not offered.</p>
     </div>
 
     ${FOOTER}`;
