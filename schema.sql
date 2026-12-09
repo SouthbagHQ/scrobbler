@@ -1,6 +1,7 @@
--- Southbag Scrobbler: listening history for Southbag accounts, a fee for every track.
-
-CREATE TABLE users (
+-- Local-dev schema for scrobbler's tables. Mirrors the scrobbler_* section of
+-- SouthbagHQ/db schema/0001_southbag_db.sql; the shared production database is managed there.
+-- scrobbler: listening history for Southbag accounts, a fee for every track.
+CREATE TABLE IF NOT EXISTS scrobbler_users (
   id TEXT PRIMARY KEY,              -- Southbag Identity sub
   handle TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
@@ -11,8 +12,8 @@ CREATE TABLE users (
 );
 
 -- The first login from an origin registers a public PKCE client with Southbag Identity
--- (dynamic client registration) and remembers it here. See src/lib/auth.ts.
-CREATE TABLE oauth_clients (
+-- (dynamic client registration) and remembers it here.
+CREATE TABLE IF NOT EXISTS scrobbler_oauth_clients (
   origin TEXT PRIMARY KEY,
   client_id TEXT NOT NULL,
   client_secret TEXT NOT NULL DEFAULT '',
@@ -21,7 +22,7 @@ CREATE TABLE oauth_clients (
   created_at INTEGER NOT NULL
 );
 
-CREATE TABLE oauth_states (
+CREATE TABLE IF NOT EXISTS scrobbler_oauth_states (
   state TEXT PRIMARY KEY,
   origin TEXT NOT NULL,
   verifier TEXT NOT NULL,
@@ -31,32 +32,32 @@ CREATE TABLE oauth_states (
 );
 
 -- Sessions are opaque random tokens; only the hash is stored.
-CREATE TABLE sessions (
+CREATE TABLE IF NOT EXISTS scrobbler_sessions (
   token_hash TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
+  user_id TEXT NOT NULL REFERENCES scrobbler_users(id),
   expires_at INTEGER NOT NULL,
   created_at INTEGER NOT NULL
 );
-CREATE INDEX sessions_user ON sessions(user_id);
+CREATE INDEX IF NOT EXISTS scrobbler_sessions_user ON scrobbler_sessions(user_id);
 
 -- Personal API tokens for ListenBrainz-compatible clients (Authorization: Token ...).
 -- Shown once at creation; only the hash is stored.
-CREATE TABLE api_tokens (
+CREATE TABLE IF NOT EXISTS scrobbler_api_tokens (
   token_hash TEXT PRIMARY KEY,
   id TEXT NOT NULL UNIQUE,
-  user_id TEXT NOT NULL REFERENCES users(id),
+  user_id TEXT NOT NULL REFERENCES scrobbler_users(id),
   label TEXT NOT NULL DEFAULT '',
   created_at INTEGER NOT NULL,
   last_used_at INTEGER,
   revoked_at INTEGER
 );
-CREATE INDEX api_tokens_user ON api_tokens(user_id);
+CREATE INDEX IF NOT EXISTS scrobbler_api_tokens_user ON scrobbler_api_tokens(user_id);
 
 -- One row per scrobbled listen. The per-track fee is charged to the listener's Southbag
 -- Online Banking account BEFORE the row is written; fee_cents records what was taken.
-CREATE TABLE listens (
+CREATE TABLE IF NOT EXISTS scrobbler_listens (
   id TEXT PRIMARY KEY,
-  user_id TEXT NOT NULL REFERENCES users(id),
+  user_id TEXT NOT NULL REFERENCES scrobbler_users(id),
   listened_at INTEGER NOT NULL,     -- unix seconds
   artist_name TEXT NOT NULL,
   track_name TEXT NOT NULL,
@@ -67,13 +68,13 @@ CREATE TABLE listens (
   fee_cents INTEGER NOT NULL DEFAULT 0,
   inserted_at INTEGER NOT NULL      -- unix seconds
 );
-CREATE INDEX listens_user_time ON listens(user_id, listened_at DESC);
+CREATE INDEX IF NOT EXISTS scrobbler_listens_user_time ON scrobbler_listens(user_id, listened_at DESC);
 -- Re-submitting the same listen is a no-op, never a second fee.
-CREATE UNIQUE INDEX listens_dedupe ON listens(user_id, listened_at, artist_name, track_name);
+CREATE UNIQUE INDEX IF NOT EXISTS scrobbler_listens_dedupe ON scrobbler_listens(user_id, listened_at, artist_name, track_name);
 
 -- Ephemeral "listening right now"; never charged, expires on its own.
-CREATE TABLE playing_now (
-  user_id TEXT PRIMARY KEY REFERENCES users(id),
+CREATE TABLE IF NOT EXISTS scrobbler_playing_now (
+  user_id TEXT PRIMARY KEY REFERENCES scrobbler_users(id),
   artist_name TEXT NOT NULL,
   track_name TEXT NOT NULL,
   release_name TEXT,
@@ -83,3 +84,13 @@ CREATE TABLE playing_now (
   inserted_at INTEGER NOT NULL,
   expires_at INTEGER NOT NULL
 );
+
+-- One row per metered API call: the fee taken for serving data over the API.
+CREATE TABLE IF NOT EXISTS scrobbler_api_fees (
+  id TEXT PRIMARY KEY,
+  user_id TEXT NOT NULL,
+  endpoint TEXT NOT NULL,
+  fee_cents INTEGER NOT NULL,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS scrobbler_api_fees_user ON scrobbler_api_fees(user_id, created_at DESC);

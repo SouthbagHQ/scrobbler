@@ -7,9 +7,9 @@
     "dev": "wrangler dev",
     "check": "tsc --noEmit && node --check public/js/app.js",
     "test": "bash scripts/test.sh",
-    "deploy": "node scripts/check-deploy.mjs && npm run db:migrate:remote && wrangler deploy",
-    "db:migrate:local": "wrangler d1 migrations apply DB --local",
-    "db:migrate:remote": "wrangler d1 migrations apply DB --remote",
+    "deploy": "node scripts/check-deploy.mjs && wrangler deploy",
+    "db:migrate:local": "wrangler d1 execute DB --local --file schema.sql",
+    "db:migrate:remote": "echo \"Remote schema lives in SouthbagHQ/db; apply it there, not per-worker.\" && exit 1",
     "cf-typegen": "wrangler types"
   },
   "dependencies": {

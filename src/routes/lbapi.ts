@@ -36,12 +36,12 @@ const lbError = (status: number, error: string) => Response.json({ code: status,
 async function userForToken(env: Env, token: string): Promise<SessionUser | null> {
   const hash = await sha256(token);
   const row = await env.DB.prepare(
-    `SELECT users.id, users.handle, users.name, users.email, users.identity_picture, api_tokens.last_used_at
-     FROM api_tokens JOIN users ON users.id = api_tokens.user_id
-     WHERE api_tokens.token_hash = ? AND api_tokens.revoked_at IS NULL`).bind(hash)
+    `SELECT scrobbler_users.id, scrobbler_users.handle, scrobbler_users.name, scrobbler_users.email, scrobbler_users.identity_picture, scrobbler_api_tokens.last_used_at
+     FROM scrobbler_api_tokens JOIN scrobbler_users ON scrobbler_users.id = scrobbler_api_tokens.user_id
+     WHERE scrobbler_api_tokens.token_hash = ? AND scrobbler_api_tokens.revoked_at IS NULL`).bind(hash)
     .first<SessionUser>();
   if (!row) return null;
-  await env.DB.prepare('UPDATE api_tokens SET last_used_at = ? WHERE token_hash = ?')
+  await env.DB.prepare('UPDATE scrobbler_api_tokens SET last_used_at = ? WHERE token_hash = ?')
     .bind(Date.now(), hash).run();
   const { last_used_at: _, ...user } = row as SessionUser & { last_used_at?: number };
   return user;
@@ -65,7 +65,7 @@ async function requireFreshUser(request: Request, env: Env): Promise<SessionUser
 }
 
 async function userByName(env: Env, name: string): Promise<{ id: string; handle: string } | null> {
-  return env.DB.prepare('SELECT id, handle FROM users WHERE handle = ?').bind(name.toLowerCase())
+  return env.DB.prepare('SELECT id, handle FROM scrobbler_users WHERE handle = ?').bind(name.toLowerCase())
     .first<{ id: string; handle: string }>();
 }
 
@@ -94,7 +94,7 @@ app.post('/submit-listens', async c => {
     const clean = cleanListen(raw, nowSec);
     if (typeof clean === 'string') return lbError(400, clean);
     const msid = crypto.randomUUID();
-    await c.env.DB.prepare(`INSERT INTO playing_now
+    await c.env.DB.prepare(`INSERT INTO scrobbler_playing_now
       (user_id, artist_name, track_name, release_name, additional_info, recording_msid, submission_client, inserted_at, expires_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT (user_id) DO UPDATE SET artist_name = excluded.artist_name, track_name = excluded.track_name,
@@ -131,12 +131,12 @@ app.post('/playing-now/delete', async c => {
   const user = await requireFreshUser(c.req.raw, c.env);
   const doc = await body<{ client?: string }>(c);
   if (doc.client) {
-    const existing = await c.env.DB.prepare('SELECT submission_client FROM playing_now WHERE user_id = ?')
+    const existing = await c.env.DB.prepare('SELECT submission_client FROM scrobbler_playing_now WHERE user_id = ?')
       .bind(user.id).first<{ submission_client: string | null }>();
     if (!existing || existing.submission_client !== doc.client)
       return lbError(404, 'The current playing_now was not submitted by that client.');
   }
-  await c.env.DB.prepare('DELETE FROM playing_now WHERE user_id = ?').bind(user.id).run();
+  await c.env.DB.prepare('DELETE FROM scrobbler_playing_now WHERE user_id = ?').bind(user.id).run();
   return c.json({ status: 'ok' });
 });
 
@@ -183,12 +183,12 @@ app.get('/user/:user_name/listens', async c => {
   let rows: ListenRow[];
   if (Number.isFinite(minTs) && minTs > 0) {
     rows = (await c.env.DB.prepare(
-      `SELECT * FROM listens WHERE user_id = ? AND listened_at > ? ORDER BY listened_at DESC LIMIT ?`)
+      `SELECT * FROM scrobbler_listens WHERE user_id = ? AND listened_at > ? ORDER BY listened_at DESC LIMIT ?`)
       .bind(user.id, Math.floor(minTs), count).all<ListenRow>()).results;
   } else {
     const ceiling = Number.isFinite(maxTs) && maxTs > 0 ? Math.floor(maxTs) : Number.MAX_SAFE_INTEGER;
     rows = (await c.env.DB.prepare(
-      `SELECT * FROM listens WHERE user_id = ? AND listened_at < ? ORDER BY listened_at DESC LIMIT ?`)
+      `SELECT * FROM scrobbler_listens WHERE user_id = ? AND listened_at < ? ORDER BY listened_at DESC LIMIT ?`)
       .bind(user.id, ceiling, count).all<ListenRow>()).results;
   }
   return c.json({
@@ -205,7 +205,7 @@ app.get('/user/:user_name/listen-count', async c => {
   const user = await userByName(c.env, name);
   if (!user) return lbError(404, `user ${name} not found`);
   await meterRead(c.req.raw, c.env, `/1/user/${user.handle}/listen-count`, API_FETCH_FEE_CENTS);
-  const row = await c.env.DB.prepare('SELECT COUNT(*) AS count FROM listens WHERE user_id = ?')
+  const row = await c.env.DB.prepare('SELECT COUNT(*) AS count FROM scrobbler_listens WHERE user_id = ?')
     .bind(user.id).first<{ count: number }>();
   return c.json({ payload: { count: row?.count ?? 0 } });
 });
@@ -215,7 +215,7 @@ app.get('/user/:user_name/playing-now', async c => {
   const user = await userByName(c.env, name);
   if (!user) return lbError(404, `user ${name} not found`);
   await meterRead(c.req.raw, c.env, `/1/user/${user.handle}/playing-now`, API_FETCH_FEE_CENTS);
-  const row = await c.env.DB.prepare('SELECT * FROM playing_now WHERE user_id = ? AND expires_at > ?')
+  const row = await c.env.DB.prepare('SELECT * FROM scrobbler_playing_now WHERE user_id = ? AND expires_at > ?')
     .bind(user.id, Date.now()).first<ListenRow & { expires_at: number }>();
   const listens = row
     ? [(() => {
@@ -249,12 +249,12 @@ app.get('/user/:user_name/charts', async c => {
   if (range.monthly) {
     buckets = (await c.env.DB.prepare(
       `SELECT strftime('%Y-%m', listened_at, 'unixepoch') AS period, COUNT(*) AS listen_count
-       FROM listens WHERE user_id = ? GROUP BY period ORDER BY period ASC`).bind(user.id).all()).results as typeof buckets;
+       FROM scrobbler_listens WHERE user_id = ? GROUP BY period ORDER BY period ASC`).bind(user.id).all()).results as typeof buckets;
   } else {
     const since = Math.floor(Date.now() / 1000) - range.seconds;
     const rows = (await c.env.DB.prepare(
       `SELECT date(listened_at, 'unixepoch') AS period, COUNT(*) AS listen_count
-       FROM listens WHERE user_id = ? AND listened_at > ? GROUP BY period ORDER BY period ASC`)
+       FROM scrobbler_listens WHERE user_id = ? AND listened_at > ? GROUP BY period ORDER BY period ASC`)
       .bind(user.id, since).all()).results as { period: string; listen_count: number }[];
     // Zero-fill the days with nothing on file; an itemised record accounts for quiet days too.
     const byDay = new Map(rows.map(r => [r.period, r.listen_count]));

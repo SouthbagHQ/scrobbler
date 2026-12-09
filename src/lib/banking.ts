@@ -46,6 +46,6 @@ export async function charge(env: Env, user: { id: string; email: string | null;
  */
 export async function meter(env: Env, user: { id: string; email: string | null; name: string }, endpoint: string, amount: number) {
   await charge(env, user, amount, `API fee: ${endpoint}`);
-  await env.DB.prepare('INSERT INTO api_fees (id, user_id, endpoint, fee_cents, created_at) VALUES (?, ?, ?, ?, ?)')
+  await env.DB.prepare('INSERT INTO scrobbler_api_fees (id, user_id, endpoint, fee_cents, created_at) VALUES (?, ?, ?, ?, ?)')
     .bind(newId(), user.id, endpoint, amount, Date.now()).run();
 }

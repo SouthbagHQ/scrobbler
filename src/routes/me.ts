@@ -38,21 +38,21 @@ app.get('/me/stats', async c => {
   await meter(c.env, user, '/api/me/stats', API_FETCH_FEE_CENTS);
   const db = c.env.DB;
   const totals = await db.prepare(
-    'SELECT COUNT(*) AS listens, COALESCE(SUM(fee_cents), 0) AS fees_paid_cents FROM listens WHERE user_id = ?')
+    'SELECT COUNT(*) AS listens, COALESCE(SUM(fee_cents), 0) AS fees_paid_cents FROM scrobbler_listens WHERE user_id = ?')
     .bind(user.id).first<{ listens: number; fees_paid_cents: number }>();
   const apiFees = await db.prepare(
-    'SELECT COALESCE(SUM(fee_cents), 0) AS api_fees_cents FROM api_fees WHERE user_id = ?')
+    'SELECT COALESCE(SUM(fee_cents), 0) AS api_fees_cents FROM scrobbler_api_fees WHERE user_id = ?')
     .bind(user.id).first<{ api_fees_cents: number }>();
   const apiFeesCents = (apiFees?.api_fees_cents ?? 0) + API_FETCH_FEE_CENTS; // this request included
   const since = Math.floor(Date.now() / 1000) - 7 * 86400;
   const topArtists = (await db.prepare(
-    `SELECT artist_name AS name, COUNT(*) AS plays FROM listens WHERE user_id = ?
+    `SELECT artist_name AS name, COUNT(*) AS plays FROM scrobbler_listens WHERE user_id = ?
      GROUP BY artist_name ORDER BY plays DESC, name ASC LIMIT 10`).bind(user.id).all()).results;
   const topTracks = (await db.prepare(
-    `SELECT artist_name AS artist, track_name AS track, COUNT(*) AS plays FROM listens WHERE user_id = ?
+    `SELECT artist_name AS artist, track_name AS track, COUNT(*) AS plays FROM scrobbler_listens WHERE user_id = ?
      GROUP BY artist_name, track_name ORDER BY plays DESC, track ASC LIMIT 10`).bind(user.id).all()).results;
   const weekArtists = (await db.prepare(
-    `SELECT artist_name AS name, COUNT(*) AS plays FROM listens WHERE user_id = ? AND listened_at > ?
+    `SELECT artist_name AS name, COUNT(*) AS plays FROM scrobbler_listens WHERE user_id = ? AND listened_at > ?
      GROUP BY artist_name ORDER BY plays DESC, name ASC LIMIT 10`).bind(user.id, since).all()).results;
   return c.json({
     listens: totals?.listens ?? 0,
@@ -102,7 +102,7 @@ app.post('/scrobble', async c => {
 app.get('/tokens', async c => {
   const user = await requireFreshUser(c.req.raw, c.env);
   const rows = (await c.env.DB.prepare(
-    `SELECT id, label, created_at, last_used_at FROM api_tokens
+    `SELECT id, label, created_at, last_used_at FROM scrobbler_api_tokens
      WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`).bind(user.id).all()).results;
   return c.json({ tokens: rows });
 });
@@ -111,13 +111,13 @@ app.post('/tokens', async c => {
   const user = await requireFreshUser(c.req.raw, c.env);
   const doc = await body<{ label?: string }>(c);
   const live = await c.env.DB.prepare(
-    'SELECT COUNT(*) AS count FROM api_tokens WHERE user_id = ? AND revoked_at IS NULL')
+    'SELECT COUNT(*) AS count FROM scrobbler_api_tokens WHERE user_id = ? AND revoked_at IS NULL')
     .bind(user.id).first<{ count: number }>();
   if ((live?.count ?? 0) >= 10) fail(409, 'Ten active tokens is enough paperwork. Revoke one first.');
   const token = 'sbt_' + randomToken();
   const id = newId();
   await c.env.DB.prepare(
-    'INSERT INTO api_tokens (token_hash, id, user_id, label, created_at) VALUES (?, ?, ?, ?, ?)')
+    'INSERT INTO scrobbler_api_tokens (token_hash, id, user_id, label, created_at) VALUES (?, ?, ?, ?, ?)')
     .bind(await sha256(token), id, user.id, str(doc.label, 100) || 'Scrobbling client', Date.now()).run();
   return c.json({
     id,
@@ -129,7 +129,7 @@ app.post('/tokens', async c => {
 app.delete('/tokens/:id', async c => {
   const user = await requireFreshUser(c.req.raw, c.env);
   const result = await c.env.DB.prepare(
-    'UPDATE api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
+    'UPDATE scrobbler_api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
     .bind(Date.now(), c.req.param('id'), user.id).run();
   if (!result.meta.changes) fail(404, 'No such token.');
   return c.json({ revoked: true });

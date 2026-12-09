@@ -76,7 +76,7 @@ export type RecordOutcome =
 export async function recordListen(env: Env, user: SessionUser, listen: CleanListen): Promise<RecordOutcome> {
   // Paperwork already on file? Filing it again changes nothing and costs nothing.
   const existing = await env.DB.prepare(
-    'SELECT id FROM listens WHERE user_id = ? AND listened_at = ? AND artist_name = ? AND track_name = ?')
+    'SELECT id FROM scrobbler_listens WHERE user_id = ? AND listened_at = ? AND artist_name = ? AND track_name = ?')
     .bind(user.id, listen.listenedAt, listen.artist, listen.track).first();
   if (existing) return { status: 'duplicate' };
 
@@ -87,7 +87,7 @@ export async function recordListen(env: Env, user: SessionUser, listen: CleanLis
 
   const msid = crypto.randomUUID();
   try {
-    await env.DB.prepare(`INSERT INTO listens
+    await env.DB.prepare(`INSERT INTO scrobbler_listens
       (id, user_id, listened_at, artist_name, track_name, release_name, additional_info,
        recording_msid, submission_client, fee_cents, inserted_at)
       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
