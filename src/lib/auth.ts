@@ -75,7 +75,7 @@ async function registerClient(env: Env, origin: string): Promise<void> {
   if (!response.ok || !registered.client_id)
     throw new Error(registered.error_description || registered.error || 'Southbag Identity would not register us as a client.');
 
-  await env.DB.prepare(`INSERT INTO oauth_clients (origin, client_id, client_secret, redirect_uri, scope, created_at)
+  await env.DB.prepare(`INSERT INTO scrobbler_oauth_clients (origin, client_id, client_secret, redirect_uri, scope, created_at)
     VALUES (?, ?, ?, ?, ?, ?)
     ON CONFLICT (origin) DO UPDATE SET client_id = excluded.client_id, client_secret = excluded.client_secret,
       redirect_uri = excluded.redirect_uri, scope = excluded.scope`)
@@ -83,10 +83,10 @@ async function registerClient(env: Env, origin: string): Promise<void> {
 }
 
 async function getClient(env: Env, origin: string): Promise<OAuthClient> {
-  const existing = await env.DB.prepare('SELECT * FROM oauth_clients WHERE origin = ?').bind(origin)
+  const existing = await env.DB.prepare('SELECT * FROM scrobbler_oauth_clients WHERE origin = ?').bind(origin)
     .first<OAuthClient>();
   if (!existing || existing.scope !== SCOPES) await registerClient(env, origin);
-  return (await env.DB.prepare('SELECT * FROM oauth_clients WHERE origin = ?').bind(origin)
+  return (await env.DB.prepare('SELECT * FROM scrobbler_oauth_clients WHERE origin = ?').bind(origin)
     .first<OAuthClient>())!;
 }
 
@@ -98,8 +98,8 @@ export async function login(request: Request, env: Env, returnTo: string | null)
   const nonce = randomToken();
   const now = Date.now();
   await env.DB.batch([
-    env.DB.prepare('DELETE FROM oauth_states WHERE expires_at < ?').bind(now),
-    env.DB.prepare(`INSERT INTO oauth_states (state, origin, verifier, nonce, return_to, expires_at)
+    env.DB.prepare('DELETE FROM scrobbler_oauth_states WHERE expires_at < ?').bind(now),
+    env.DB.prepare(`INSERT INTO scrobbler_oauth_states (state, origin, verifier, nonce, return_to, expires_at)
       VALUES (?, ?, ?, ?, ?, ?)`).bind(state, origin, verifier, nonce, returnTo, now + 10 * 60 * 1000),
   ]);
   const target = new URL(oauth.authorize);
@@ -127,9 +127,9 @@ export async function callback(request: Request, env: Env): Promise<Response> {
   const state = url.searchParams.get('state');
   if (!state || state !== getCookie(request, stateCookie)) return failed(url.origin, 'invalid_state');
 
-  const pending = await env.DB.prepare('SELECT * FROM oauth_states WHERE state = ?').bind(state)
+  const pending = await env.DB.prepare('SELECT * FROM scrobbler_oauth_states WHERE state = ?').bind(state)
     .first<{ origin: string; verifier: string; return_to: string | null; expires_at: number }>();
-  await env.DB.prepare('DELETE FROM oauth_states WHERE state = ?').bind(state).run();
+  await env.DB.prepare('DELETE FROM scrobbler_oauth_states WHERE state = ?').bind(state).run();
   if (!pending || pending.expires_at < Date.now()) return failed(url.origin, 'expired');
   if (url.searchParams.get('error')) return failed(url.origin, url.searchParams.get('error')!);
   const iss = url.searchParams.get('iss');
@@ -162,7 +162,7 @@ export async function callback(request: Request, env: Env): Promise<Response> {
   const { created } = await upsertUser(env, profile, now);
   const destination = created ? '/?welcome=1' : safeReturnTo(pending.return_to) || '/';
   const token = randomToken();
-  await env.DB.prepare('INSERT INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+  await env.DB.prepare('INSERT INTO scrobbler_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
     .bind(await sha256(token), profile.sub, now + sessionDays * 86400000, now).run();
   return redirect(pending.origin + destination,
     cookie(sessionCookie, token, sessionDays * 86400), cookie(stateCookie, '', 0));
@@ -170,7 +170,7 @@ export async function callback(request: Request, env: Env): Promise<Response> {
 
 export async function logout(request: Request, env: Env): Promise<Response> {
   const token = getCookie(request, sessionCookie);
-  if (token) await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(await sha256(token)).run();
+  if (token) await env.DB.prepare('DELETE FROM scrobbler_sessions WHERE token_hash = ?').bind(await sha256(token)).run();
   return redirect(new URL(request.url).origin + '/?signed_out=1', cookie(sessionCookie, '', 0));
 }
 
@@ -189,24 +189,24 @@ export function baseHandle(user: IdentityUser): string {
 }
 
 async function upsertUser(env: Env, user: IdentityUser, now: number): Promise<{ created: boolean }> {
-  const existing = await env.DB.prepare('SELECT id FROM users WHERE id = ?').bind(user.sub).first();
+  const existing = await env.DB.prepare('SELECT id FROM scrobbler_users WHERE id = ?').bind(user.sub).first();
   const name = (user.name || user.given_name || user.email?.split('@')[0] || 'Valued Customer').slice(0, 50);
   if (existing) {
     // The canonical handle lives in Identity: when it sends a preferred_username, follow renames here.
     let nextHandle: string | null = null;
     if (user.preferred_username) {
       const candidate = baseHandle(user);
-      const current = await env.DB.prepare('SELECT handle FROM users WHERE id = ?').bind(user.sub).first<{ handle: string }>();
+      const current = await env.DB.prepare('SELECT handle FROM scrobbler_users WHERE id = ?').bind(user.sub).first<{ handle: string }>();
       if (current && candidate !== current.handle) {
-        const taken = await env.DB.prepare('SELECT 1 FROM users WHERE handle = ? AND id != ?').bind(candidate, user.sub).first();
+        const taken = await env.DB.prepare('SELECT 1 FROM scrobbler_users WHERE handle = ? AND id != ?').bind(candidate, user.sub).first();
         if (!taken) nextHandle = candidate;
       }
     }
     if (nextHandle) {
-      await env.DB.prepare('UPDATE users SET email = ?, identity_picture = ?, handle = ?, updated_at = ? WHERE id = ?')
+      await env.DB.prepare('UPDATE scrobbler_users SET email = ?, identity_picture = ?, handle = ?, updated_at = ? WHERE id = ?')
         .bind(user.email || null, user.picture || null, nextHandle, now, user.sub).run();
     } else {
-      await env.DB.prepare('UPDATE users SET email = ?, identity_picture = ?, updated_at = ? WHERE id = ?')
+      await env.DB.prepare('UPDATE scrobbler_users SET email = ?, identity_picture = ?, updated_at = ? WHERE id = ?')
         .bind(user.email || null, user.picture || null, now, user.sub).run();
     }
     return { created: false };
@@ -214,24 +214,24 @@ async function upsertUser(env: Env, user: IdentityUser, now: number): Promise<{ 
   const base = baseHandle(user);
   let handle = base;
   for (let attempt = 0; attempt < 20; attempt++) {
-    const taken = await env.DB.prepare('SELECT 1 FROM users WHERE handle = ?').bind(handle).first();
+    const taken = await env.DB.prepare('SELECT 1 FROM scrobbler_users WHERE handle = ?').bind(handle).first();
     if (!taken) break;
     handle = base + Math.floor(Math.random() * 10 ** Math.min(2 + attempt, 6));
   }
-  await env.DB.prepare(`INSERT INTO users (id, handle, name, email, identity_picture, created_at, updated_at)
+  await env.DB.prepare(`INSERT INTO scrobbler_users (id, handle, name, email, identity_picture, created_at, updated_at)
     VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO NOTHING`)
     .bind(user.sub, handle, name, user.email || null, user.picture || null, now, now).run();
   return { created: true };
 }
 
-const sessionSelect = `SELECT users.id, users.handle, users.name, users.email, users.identity_picture, sessions.expires_at
-  FROM sessions JOIN users ON users.id = sessions.user_id WHERE sessions.token_hash = ?`;
+const sessionSelect = `SELECT scrobbler_users.id, scrobbler_users.handle, scrobbler_users.name, scrobbler_users.email, scrobbler_users.identity_picture, scrobbler_sessions.expires_at
+  FROM scrobbler_sessions JOIN scrobbler_users ON scrobbler_users.id = scrobbler_sessions.user_id WHERE scrobbler_sessions.token_hash = ?`;
 
 async function loadSession(env: Env, tokenHash: string): Promise<SessionUser | null> {
   const row = await env.DB.prepare(sessionSelect).bind(tokenHash).first<SessionUser & { expires_at: number }>();
   if (!row) return null;
   if (row.expires_at < Date.now()) {
-    await env.DB.prepare('DELETE FROM sessions WHERE token_hash = ?').bind(tokenHash).run();
+    await env.DB.prepare('DELETE FROM scrobbler_sessions WHERE token_hash = ?').bind(tokenHash).run();
     return null;
   }
   const { expires_at: _, ...user } = row;
@@ -253,7 +253,7 @@ export async function session(request: Request, env: Env): Promise<SessionUser |
   if (!profile) return null;
   const now = Date.now();
   await upsertUser(env, profile, now);
-  await env.DB.prepare('INSERT OR REPLACE INTO sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
+  await env.DB.prepare('INSERT OR REPLACE INTO scrobbler_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
     .bind(tokenHash, profile.sub, now + bearerSessionMs, now).run();
   const loaded = await loadSession(env, tokenHash);
   return loaded ? { ...loaded, bearer: true } : null;

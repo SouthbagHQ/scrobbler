@@ -19,13 +19,13 @@
     "run_worker_first": ["/api/*", "/auth/*", "/1/*"],
     "not_found_handling": "single-page-application"
   },
-  // Listens, sessions, tokens: one D1 database.
+  // Listens, sessions, tokens: scrobbler_* tables in southbag db, the shared database.
+  // Schema is managed centrally in SouthbagHQ/db - no migrations_dir here.
   "d1_databases": [
     {
       "binding": "DB",
-      "database_name": "southbag-scrobbler",
-      "database_id": "ea4bfd30-3c54-408e-aa01-1459d374e554",
-      "migrations_dir": "migrations"
+      "database_name": "southbag-db",
+      "database_id": "4c10f1bc-e33b-49e0-905a-cb66b84e8dcd"
     }
   ],
   // The per-track fee is taken from Southbag Online Banking through its Billing entrypoint

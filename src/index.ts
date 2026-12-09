@@ -51,9 +51,9 @@ export default {
   async scheduled(_event: ScheduledEvent, env: AppEnv['Bindings'], _ctx: ExecutionContext) {
     const now = Date.now();
     await env.DB.batch([
-      env.DB.prepare('DELETE FROM oauth_states WHERE expires_at < ?').bind(now),
-      env.DB.prepare('DELETE FROM sessions WHERE expires_at < ?').bind(now),
-      env.DB.prepare('DELETE FROM playing_now WHERE expires_at < ?').bind(now),
+      env.DB.prepare('DELETE FROM scrobbler_oauth_states WHERE expires_at < ?').bind(now),
+      env.DB.prepare('DELETE FROM scrobbler_sessions WHERE expires_at < ?').bind(now),
+      env.DB.prepare('DELETE FROM scrobbler_playing_now WHERE expires_at < ?').bind(now),
     ]);
   },
 };

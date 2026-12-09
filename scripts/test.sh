@@ -4,7 +4,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PERSIST_TO="$(mktemp -d)"
 PORT="${PORT:-8799}"
-npx wrangler d1 migrations apply DB --local --persist-to "$PERSIST_TO" > /dev/null
+npx wrangler d1 execute DB --local --persist-to "$PERSIST_TO" --file schema.sql > /dev/null
 bash scripts/seed-local.sh > /dev/null
 node scripts/mock-identity.mjs > "$PERSIST_TO/identity.log" 2>&1 &
 MOCK=$!
