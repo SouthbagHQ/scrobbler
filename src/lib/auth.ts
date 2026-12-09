@@ -4,6 +4,7 @@
 // Clients can instead send an Identity access token as `Bearer …`.
 
 import type { Env, SessionUser } from '../env';
+import { pileEvent } from './pile';
 import { randomToken, sha256 } from './ids';
 
 export const issuer = 'https://identity.southbag.cc';
@@ -164,6 +165,7 @@ export async function callback(request: Request, env: Env): Promise<Response> {
   const token = randomToken();
   await env.DB.prepare('INSERT INTO scrobbler_sessions (token_hash, user_id, expires_at, created_at) VALUES (?, ?, ?, ?)')
     .bind(await sha256(token), profile.sub, now + sessionDays * 86400000, now).run();
+  await pileEvent(env, 'scrobbler_login', profile.sub, { new_user: !!created });
   return redirect(pending.origin + destination,
     cookie(sessionCookie, token, sessionDays * 86400), cookie(stateCookie, '', 0));
 }
