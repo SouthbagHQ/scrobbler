@@ -113,3 +113,64 @@ app.post('/scrobble', async c => {
     listened_at: nowSec,
     track_metadata: {
       artist_name: doc.artist_name,
+      track_name: doc.track_name,
+      release_name: doc.release_name,
+      additional_info: { submission_client: 'Southbag Scrobbler web' },
+    },
+  }, nowSec);
+  if (typeof clean === 'string') fail(400, clean);
+  let outcome: RecordOutcome;
+  try {
+    outcome = await recordListen(c.env, user, clean);
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (message.includes('frozen')) fail(423, FROZEN_TEXT);
+    console.error('manual scrobble charge failed', error);
+    fail(503, 'Southbag Online Banking could not collect the fee, so the listen was not recorded. Try again shortly.');
+  }
+  return c.json({
+    status: outcome.status,
+    fee: { amount_cents: SCROBBLE_FEE_CENTS, amount: money(SCROBBLE_FEE_CENTS) },
+    balance: outcome.status === 'recorded' && outcome.balance !== null ? money(outcome.balance) : null,
+  });
+});
+
+// ── Personal API tokens (for ListenBrainz-compatible clients) ──
+
+app.get('/tokens', async c => {
+  const user = await requireFreshUser(c.req.raw, c.env);
+  const rows = (await c.env.DB.prepare(
+    `SELECT id, label, created_at, last_used_at FROM scrobbler_api_tokens
+     WHERE user_id = ? AND revoked_at IS NULL ORDER BY created_at DESC`).bind(user.id).all()).results;
+  return c.json({ tokens: rows });
+});
+
+app.post('/tokens', async c => {
+  const user = await requireFreshUser(c.req.raw, c.env);
+  const doc = await body<{ label?: string }>(c);
+  const live = await c.env.DB.prepare(
+    'SELECT COUNT(*) AS count FROM scrobbler_api_tokens WHERE user_id = ? AND revoked_at IS NULL')
+    .bind(user.id).first<{ count: number }>();
+  if ((live?.count ?? 0) >= 10) fail(409, 'Ten active tokens is enough paperwork. Revoke one first.');
+  const token = 'sbt_' + randomToken();
+  const id = newId();
+  await c.env.DB.prepare(
+    'INSERT INTO scrobbler_api_tokens (token_hash, id, user_id, label, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(await sha256(token), id, user.id, str(doc.label, 100) || 'Scrobbling client', Date.now()).run();
+  return c.json({
+    id,
+    token,
+    notice: 'This token is shown once. Southbag does not keep a copy it will show you again.',
+  });
+});
+
+app.delete('/tokens/:id', async c => {
+  const user = await requireFreshUser(c.req.raw, c.env);
+  const result = await c.env.DB.prepare(
+    'UPDATE scrobbler_api_tokens SET revoked_at = ? WHERE id = ? AND user_id = ? AND revoked_at IS NULL')
+    .bind(Date.now(), c.req.param('id'), user.id).run();
+  if (!result.meta.changes) fail(404, 'No such token.');
+  return c.json({ revoked: true });
+});
+
+export default app;
