@@ -46,7 +46,12 @@ It signs in with **Southbag Identity** and follows the look of the other Southba
 - **The account-level freeze is enforced** on every private request, checked fresh against
   Southbag Identity (`src/lib/identity.ts`, fail closed). Public listen reads stay public,
   like ListenBrainz.
-- An hourly cron expires OAuth states, sessions and playing-now rows.
+- An hourly cron expires OAuth states, sessions and playing-now rows, then runs the
+  **ListenBrainz sync**: link your ListenBrainz profile on the dashboard (username only -
+  ListenBrainz serves public listen history without a token) and your upstream listens are
+  filed here too, hourly, up to 25 tracks per run, from the moment you link. Synced tracks go
+  through the same path as any submission: the $0.05 fee applies, dedupes are free, and a
+  frozen account just stalls the cursor until the next run.
 
 ## Deploying
 
