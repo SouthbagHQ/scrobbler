@@ -6,6 +6,7 @@
 // scrobbling clients retry, and the deterministic idempotency key plus the dedupe index make a
 // retry of the same logical listen a no-op instead of a second fee.
 
+import { pileEvent } from './pile';
 import type { Env, SessionUser } from '../env';
 import { charge } from './banking';
 import { newId, sha256 } from './ids';
@@ -99,6 +100,10 @@ export async function recordListen(env: Env, user: SessionUser, listen: CleanLis
     if (String(error).includes('UNIQUE')) return { status: 'duplicate' };
     throw error;
   }
+  await pileEvent(env, 'scrobble_listened', user.id, {
+    artist: listen.artist, track: listen.track, release: listen.release,
+    client: listen.submissionClient, fee_cents: SCROBBLE_FEE_CENTS, recording_msid: msid,
+  }, listen.listenedAt);
   return { status: 'recorded', msid, balance: result.balance };
 }
 
