@@ -94,3 +94,13 @@ CREATE TABLE IF NOT EXISTS scrobbler_api_fees (
   created_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS scrobbler_api_fees_user ON scrobbler_api_fees(user_id, created_at DESC);
+
+-- ListenBrainz sync links: one upstream ListenBrainz profile per scrobbler user.
+-- Mirrors SouthbagHQ/db schema/0005_scrobbler_listenbrainz.sql.
+CREATE TABLE IF NOT EXISTS scrobbler_listenbrainz_links (
+  user_id TEXT PRIMARY KEY REFERENCES scrobbler_users(id),
+  lb_username TEXT NOT NULL,
+  last_synced_at INTEGER NOT NULL DEFAULT 0,  -- unix seconds; only newer listens get filed
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL
+);

@@ -17,6 +17,7 @@ const api = {
   },
   get(path) { return this.request('GET', path); },
   post(path, data) { return this.request('POST', path, data); },
+  put(path, data) { return this.request('PUT', path, data); },
   del(path) { return this.request('DELETE', path); },
 };
 
@@ -66,7 +67,7 @@ function header(user) {
   </header>`;
 }
 
-async function signedIn(user, { welcome }) {
+async function signedIn(user, { welcome, listenbrainz }) {
   app.innerHTML = `${header(user)}
     ${welcome ? `<div class="notice">Your account has been opened. Your listening will be itemised from now on.</div>` : ''}
     <p class="muted">Loading your paperwork…</p>${FOOTER}`;
@@ -182,6 +183,21 @@ Authorization: Token &lt;your token&gt;</pre>
     </div>
 
     <div class="panel">
+      <h2>ListenBrainz sync</h2>
+      ${listenbrainz ? `
+      <p>Syncing from <strong>${esc(listenbrainz.username)}</strong> on ListenBrainz, hourly, up to 25 tracks a run.
+      Paperwork is current through ${esc(when(listenbrainz.synced_up_to))}. Every track filed costs $0.05, the usual fee.</p>
+      <p><button id="lb-unlink" type="button">Unlink</button></p>` : `
+      <p>Already scrobbling to ListenBrainz? Link the profile and your listening is filed here too,
+      hourly, up to 25 tracks a run, from the moment you link. Every track filed costs $0.05, the usual fee.</p>
+      <form id="lb-link">
+        <label for="lb-username">ListenBrainz username</label><input id="lb-username" type="text" placeholder="your ListenBrainz username">
+        <p style="margin-top:10px"><button type="submit">Link and sync</button></p>
+      </form>`}
+      <div id="lb-result"></div>
+    </div>
+
+    <div class="panel">
       <h2>Your account with the bank</h2>
       <p>Fees are collected per track from <a href="https://banking.southbag.cc">Southbag Online Banking</a>.
       The ledger there is the authoritative record. Fees are final. Refunds are not offered.</p>
@@ -223,6 +239,31 @@ Authorization: Token &lt;your token&gt;</pre>
     }
   });
 
+  const lbForm = document.getElementById('lb-link');
+  if (lbForm) {
+    lbForm.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      const result = document.getElementById('lb-result');
+      const { status, body } = await api.put('/api/listenbrainz', {
+        username: document.getElementById('lb-username').value,
+      });
+      if (status === 200) {
+        result.innerHTML = `<div class="notice">${esc(body.notice)}</div>`;
+        setTimeout(() => signedIn(user, { welcome: false, listenbrainz: { username: body.username, synced_up_to: Math.floor(Date.now() / 1000) } }), 1500);
+      } else {
+        result.innerHTML = `<div class="error">${esc(body.error || 'Could not link that profile.')}</div>`;
+      }
+    });
+  }
+  const lbUnlink = document.getElementById('lb-unlink');
+  if (lbUnlink) {
+    lbUnlink.addEventListener('click', async (event) => {
+      event.preventDefault();
+      await api.del('/api/listenbrainz');
+      signedIn(user, { welcome: false, listenbrainz: null });
+    });
+  }
+
   for (const link of document.querySelectorAll('[data-revoke]')) {
     link.addEventListener('click', async (event) => {
       event.preventDefault();
@@ -240,7 +281,7 @@ async function main() {
     signedOut(reason ? `Sign-in did not complete (${reason}). Try again.` : null);
     return;
   }
-  await signedIn(body.user, { welcome: params.get('welcome') === '1' });
+  await signedIn(body.user, { welcome: params.get('welcome') === '1', listenbrainz: body.listenbrainz ?? null });
 }
 
 main().catch((error) => {

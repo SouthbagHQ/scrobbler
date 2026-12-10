@@ -8,6 +8,7 @@ import type { AppEnv } from './env';
 import { callback, login, logout, safeReturnTo } from './lib/auth';
 import lbapi from './routes/lbapi';
 import me from './routes/me';
+import { syncAllLinks } from './lib/listenbrainz';
 
 const app = new Hono<AppEnv>();
 
@@ -47,13 +48,16 @@ app.route('/api', me);
 
 export default {
   fetch: app.fetch,
-  // Hourly janitor: expired OAuth states, dead sessions and stale playing-now rows.
-  async scheduled(_event: ScheduledEvent, env: AppEnv['Bindings'], _ctx: ExecutionContext) {
+  // Hourly: janitor (expired OAuth states, dead sessions, stale playing-now rows), then a
+  // ListenBrainz sync pass over every linked account. ctx keeps the sync alive after the
+  // janitor answers.
+  async scheduled(_event: ScheduledEvent, env: AppEnv['Bindings'], ctx: ExecutionContext) {
     const now = Date.now();
     await env.DB.batch([
       env.DB.prepare('DELETE FROM scrobbler_oauth_states WHERE expires_at < ?').bind(now),
       env.DB.prepare('DELETE FROM scrobbler_sessions WHERE expires_at < ?').bind(now),
       env.DB.prepare('DELETE FROM scrobbler_playing_now WHERE expires_at < ?').bind(now),
     ]);
+    ctx.waitUntil(syncAllLinks(env));
   },
 };
